@@ -430,6 +430,57 @@ func _flow_test(i: int) -> Array[String]:
 	return errs
 
 
+func _input_test(i: int) -> Array[String]:
+	## Finish a puzzle through the pointer itself -- press, release, move --
+	## rather than through _set_fill. Everything else here lays cells directly,
+	## which is exactly why a drag that never let go after the win went unseen:
+	## the bug was in the button handler, and no test pressed a button.
+	var errs: Array[String] = []
+	_load_puzzle(i)
+	mode = MODE_ZEN
+	buttons.clear()        # headless there is no draw, so nothing is on screen
+	if sol_walk.size() < 3 or cell <= 0.0:
+		return errs
+
+	# everything but the last cell the player owns
+	var final_cell: Vector2i = sol_walk[sol_walk.size() - 2]
+	for k in range(1, sol_walk.size() - 2):
+		_set_fill(sol_walk[k], PIPE)
+	_after_change()
+	if solved:
+		errs.append("solved before the last cell was laid")
+		return errs
+
+	_pointer_pressed(_cell_centre(final_cell), MOUSE_BUTTON_LEFT)
+	if _mark_at(final_cell) != PIPE:
+		errs.append("pressing %s laid nothing" % str(final_cell))
+	if not solved:
+		errs.append("laying the last cell through the pointer did not solve it")
+
+	_pointer_released()
+	if dragging:
+		errs.append("the drag never let go after the win")
+
+	# the symptom: with the drag stuck, moving over a cell painted it
+	var blank := Vector2i(-1, -1)
+	for y in H:
+		for x in W:
+			var c := Vector2i(x, y)
+			if not solution.has(c) and _mark_at(c) == UNKNOWN:
+				blank = c
+				break
+		if blank.x >= 0:
+			break
+	if blank.x >= 0:
+		_pointer_moved(_cell_centre(blank))
+		if _mark_at(blank) != UNKNOWN:
+			errs.append("moving the mouse after the win laid pipe at %s"
+					% str(blank))
+		if not solved:
+			errs.append("moving the mouse after the win undid the win")
+	return errs
+
+
 func _rule_test() -> Array[String]:
 	## The one rule the whole puzzle rests on: touching pipe cells are always
 	## joined, so every pipe cell has exactly two pipe neighbours and the two
@@ -522,6 +573,7 @@ func _logic_test() -> void:
 			errs.append("the real route reads as faulty")
 
 		errs.append_array(_flow_test(i))
+		errs.append_array(_input_test(i))
 
 		if errs.is_empty():
 			print("  " + pname + ": OK  (" + str(solution.size()) + " cells)")
@@ -1012,56 +1064,76 @@ func _press_cell(c: Vector2i, secondary: bool, _at: Vector2) -> void:
 	_set_fill(c, drag_fill)
 
 
+func _pointer_moved(pos: Vector2) -> void:
+	mouse = pos
+	var c := _cell_from_point(mouse)
+	if c != hover:
+		hover = c
+		queue_redraw()
+	# A finished board is not painted on, even mid-drag: the puzzle is over.
+	if dragging and not solved and not lost and _in_grid(c) and not painted.has(c):
+		painted[c] = true
+		if drag_fill >= 0:
+			_set_fill(c, drag_fill)
+		last_painted = c
+		_after_change()
+	elif not dragging:
+		for b in buttons:
+			if (b["rect"] as Rect2).has_point(mouse):
+				queue_redraw()
+				break
+
+
+func _pointer_pressed(pos: Vector2, button: int) -> void:
+	mouse = pos
+	if button == MOUSE_BUTTON_LEFT:
+		for b in buttons:
+			if (b["rect"] as Rect2).has_point(mouse):
+				_do_action(b["action"])
+				return
+	if solved:
+		_load_puzzle(index + 1)
+		return
+	if lost:
+		_load_puzzle(index)                # same puzzle, another go
+		return
+	if button != MOUSE_BUTTON_LEFT and button != MOUSE_BUTTON_RIGHT:
+		return
+	var c := _cell_from_point(mouse)
+	if not _in_grid(c):
+		return
+	_press_cell(c, button == MOUSE_BUTTON_RIGHT, mouse)
+	dragging = true
+	painted = {c: true}
+	last_painted = c
+	_after_change()
+
+
+func _pointer_released() -> void:
+	## Letting go happens whatever else is true, and that is the whole point of
+	## it being first. This used to sit AFTER the solved and lost early
+	## returns, so the release that finished a puzzle never reached it:
+	## dragging stayed set, and from then on every cell the mouse crossed had
+	## pipe painted into it.
+	dragging = false
+	painted.clear()
+	last_painted = Vector2i(-1, -1)
+
+
 func _unhandled_input(event: InputEvent) -> void:
+	## A thin adapter over the three handlers below. The pointer logic lives in
+	## them so a test can drive it without a real mouse: the drag that would
+	## not let go after a win survived because every test laid cells straight
+	## through _set_fill, and nothing ever pressed and released a button.
 	if event is InputEventMouseMotion:
-		mouse = get_global_mouse_position()
-		var c := _cell_from_point(mouse)
-		if c != hover:
-			hover = c
-			queue_redraw()
-		if dragging and _in_grid(c) and not painted.has(c):
-			painted[c] = true
-			if drag_fill >= 0:
-				_set_fill(c, drag_fill)
-			last_painted = c
-			_after_change()
-		elif not dragging:
-			for b in buttons:
-				if (b["rect"] as Rect2).has_point(mouse):
-					queue_redraw()
-					break
+		_pointer_moved(get_global_mouse_position())
 
 	elif event is InputEventMouseButton:
-		mouse = get_global_mouse_position()
 		var mb := event as InputEventMouseButton
-		if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
-			for b in buttons:
-				if (b["rect"] as Rect2).has_point(mouse):
-					_do_action(b["action"])
-					return
-		if solved:
-			if mb.pressed:
-				_load_puzzle(index + 1)
-			return
-		if lost:
-			if mb.pressed:
-				_load_puzzle(index)        # same puzzle, another go
-			return
-
-		var c := _cell_from_point(mouse)
-		if mb.pressed and _in_grid(c):
-			var left := mb.button_index == MOUSE_BUTTON_LEFT
-			if not left and mb.button_index != MOUSE_BUTTON_RIGHT:
-				return
-			_press_cell(c, not left, mouse)
-			dragging = true
-			painted = {c: true}
-			last_painted = c
-			_after_change()
-		elif not mb.pressed:
-			dragging = false
-			painted.clear()
-			last_painted = Vector2i(-1, -1)
+		if mb.pressed:
+			_pointer_pressed(get_global_mouse_position(), mb.button_index)
+		else:
+			_pointer_released()
 
 	elif event is InputEventKey and event.pressed and not event.echo:
 		match (event as InputEventKey).keycode:

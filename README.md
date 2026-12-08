@@ -264,6 +264,14 @@ exactly two pipe neighbours, each tap exactly one, the run has exactly two ends,
 and the route walks every filled cell once. A puzzle that fails this is not
 solvable as stated, whatever its clues say.
 
+It finishes a puzzle through the **pointer** too — press, release, then move
+the mouse — rather than through `_set_fill` like everything else here. That is
+there because a bug hid in exactly that gap: letting go of the mouse was
+handled *after* the early return for a solved board, so the release that
+finished a puzzle never cleared the drag. From then on every cell the mouse
+crossed had pipe painted into it, which also undid the win. Every test laid
+cells directly, so nothing ever pressed and released a button.
+
 Then it drives Flow mode to all three of its endings on every puzzle: water
 reaches the outlet on a fully laid route, water bursts from pressure when
 nothing is laid, and water escapes at a bad junction when a spare cell is hung
@@ -271,8 +279,9 @@ off the route — checking it bursts at *that* junction and not somewhere else.
 Plus the Zen lock: dropping to Zen keeps the board, stops the water, and cannot
 be toggled back for a fresh clock.
 
-These checks earn their keep. The first run after the two-state rewrite failed
-every one of the 22 puzzles, on two real bugs: the leak detector counted a
+These checks earn their keep, and each one above was confirmed to fail when the
+behaviour it covers is broken on purpose. The first run after the two-state
+rewrite failed every one of the 22 puzzles, on two real bugs: the leak detector counted a
 cell's neighbours in the *answer* rather than on the board as played, so a
 three-way junction could never be seen and burst as ordinary pressure; and the
 water left the valve by whichever joint sorted lowest, which made its exit
