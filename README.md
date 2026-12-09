@@ -225,6 +225,27 @@ Touch works because Godot's `emulate_mouse_from_touch` turns a finger drag into
 a left-button drag. What touch *cannot* reach is the right button, which is why
 marking cells empty needs the tap-mode toggle.
 
+### One file you can just open
+
+The web export cannot be a single file: it is 40MB of wasm fetched over HTTP,
+and no browser will serve that from `file://`. So there is a second build — a
+port of `scripts/Main.gd` onto a 2D canvas, baked into one HTML file with the
+puzzles inside it.
+
+```bash
+python3 tools/make_standalone.py
+```
+
+That writes `build/pipegram.html`, about 50KB. Double-click it, mail it, put it
+on a stick; it needs no server, no network and no Godot.
+
+It is a port, not the engine, and that is the thing to hold on to: the two can
+drift. The rules, the arrangement constants, the Flow timings and the drawing
+are the same numbers in the same order so the two files can be read side by
+side, and `tools/check_standalone.js` runs the engine build's own checks
+against the port. Change `scripts/Main.gd` and nothing updates
+`tools/standalone.html.in` for you.
+
 ## Puzzles
 
 `data/puzzles.json` holds the baked puzzle set, 5×5 up to 10×10.
@@ -279,6 +300,20 @@ off the route — checking it bursts at *that* junction and not somewhere else.
 Plus the Zen lock: dropping to Zen keeps the board, stops the water, and cannot
 be toggled back for a fresh clock.
 
+The standalone HTML build gets the same treatment, run headlessly through node:
+
+```bash
+python3 tools/make_standalone.py && node tools/check_standalone.js
+```
+
+It loads the built file's own script into a stub browser and puts it through
+the rule, the clues, the route, the pointer and all three Flow endings on every
+puzzle, then audits the geometry in both orientations — the port's numbers, not
+a copy of them. It ends by planting three faults it must catch, including the
+pair that produced the stuck-drag bug; with both halves put back it reports
+`moving the mouse after the win laid pipe at (1, 1)`, which is the symptom in
+the words it was reported in.
+
 These checks earn their keep, and each one above was confirmed to fail when the
 behaviour it covers is broken on purpose. The first run after the two-state
 rewrite failed every one of the 22 puzzles, on two real bugs: the leak detector counted a
@@ -302,6 +337,10 @@ Main.tscn            one Node2D, everything drawn in code
 scripts/Main.gd      board, derived fittings, clue checking, rendering, input
 data/puzzles.json    verified puzzles
 tools/generate.py    generator + uniqueness-verifying solver
+
+tools/standalone.html.in    the canvas port of Main.gd, puzzles not yet baked in
+tools/make_standalone.py    bakes the puzzles in -> build/pipegram.html
+tools/check_standalone.js   runs the engine build's checks against that file
 ```
 
 ## Prototype limits
